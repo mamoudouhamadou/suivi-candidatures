@@ -1,0 +1,16 @@
+# Configuration de gitleaks (détection de secrets dans le code et l'historique Git).
+# On garde toutes les règles par défaut et on déclare seulement les faux positifs connus.
+
+[extend]
+useDefault = true
+
+# Valeurs factices, publiques par nature : elles servent uniquement aux tests automatisés
+# et ne protègent rien en production (le vrai JWT_SECRET est généré par l'hébergeur).
+#  - ci.yml : « secret-de-ci-qui-fait-au-moins-32-caracteres-de-long »
+#  - tests unitaires : « secret-de-test-qui-fait-au-moins-32-caracteres »
+# L'exception porte sur la VALEUR exacte, pas sur un fichier : un vrai secret ajouté
+# dans ces mêmes fichiers serait quand même détecté.
+[[allowlists]]
+description = "Secrets JWT factices des tests et de la CI"
+regexTarget = "secret"
+regexes = ['''^secret-de-(ci|test)-qui-fait-au-moins-32-caracteres(-de-long)?$''']
