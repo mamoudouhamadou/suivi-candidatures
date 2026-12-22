@@ -1,6 +1,7 @@
 # Suivi de candidatures
 
 [![CI](https://github.com/mamoudouhamadou/suivi-candidatures/actions/workflows/ci.yml/badge.svg)](https://github.com/mamoudouhamadou/suivi-candidatures/actions/workflows/ci.yml)
+[![Sécurité](https://github.com/mamoudouhamadou/suivi-candidatures/actions/workflows/securite.yml/badge.svg)](https://github.com/mamoudouhamadou/suivi-candidatures/actions/workflows/securite.yml)
 
 Application web full-stack pour suivre des candidatures de stage ou d'emploi : entreprise, poste, statut (à envoyer → envoyée → entrevue → offre/refus), dates et notes.
 
@@ -20,10 +21,11 @@ Documentation : [architecture](docs/ARCHITECTURE.md) · [déploiement](docs/DEPL
 - **Frontend :** React 19, TypeScript, Vite
 - **Backend :** Node.js, TypeScript, Express, Zod
 - **Base de données :** PostgreSQL 17, Prisma ORM (migrations versionnées)
-- **Sécurité :** mots de passe hachés (bcrypt), jetons JWT, données isolées par utilisateur, en-têtes helmet (CSP, HSTS), limite de tentatives de connexion
+- **Sécurité :** mots de passe hachés (bcrypt), jetons JWT, données isolées par utilisateur, en-têtes de sécurité (CSP stricte, HSTS, COOP/COEP/CORP), limite de tentatives de connexion
+- **Analyses de sécurité automatisées :** gitleaks (secrets), Semgrep (code), Trivy (dépendances et image), OWASP ZAP (application en marche), résultats dans l'onglet *Security*
 - **Tests :** Vitest, Supertest, Testing Library (unitaires, intégration, composants)
-- **Conteneurs :** Docker (images multi-stage, utilisateur non-root), Docker Compose, nginx
-- **CI/CD :** GitHub Actions (tests, images Docker, test de bout en bout, déploiement continu), Dependabot
+- **Conteneurs :** Docker (images multi-stage, utilisateurs non-root, correctifs système appliqués, sans npm en production), Docker Compose, nginx
+- **CI/CD :** GitHub Actions (tests, images Docker, test de bout en bout, déploiement continu, actions épinglées par SHA), Dependabot
 - **Hébergement :** Render (Docker) et Neon (PostgreSQL)
 
 ## Lancer avec Docker

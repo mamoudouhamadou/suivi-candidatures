@@ -1,0 +1,4 @@
+# Règles de ZAP baseline : identifiant<TAB>action<TAB>(raison). Actions : IGNORE, INFO, WARN, FAIL.
+# Seules les alertes purement informatives sont ignorées ; le blocage se fait sur le niveau de risque (High).
+10049	IGNORE	(Contenu mis en cache : voulu pour /assets, fichiers avec empreinte dans le nom)
+10109	IGNORE	(Application web moderne : simple information, aucune faille)
