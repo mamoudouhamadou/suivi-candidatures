@@ -56,7 +56,7 @@ suivi-candidatures/
 | Schéma | Migrations Prisma versionnées | Évolution du schéma reproductible dans tous les environnements |
 | Authentification | JWT (HS256, 24 h), mots de passe hachés avec bcrypt | API sans état ; aucun mot de passe stocké en clair |
 | Autorisation | Filtre par utilisateur dans chaque requête | Un utilisateur n'accède qu'à ses propres candidatures (404 sinon) |
-| Sécurité HTTP | helmet (CSP, HSTS, anti-clickjacking), limite de tentatives sur `/api/auth` | Protection contre le XSS, le clickjacking et la force brute |
+| Sécurité HTTP | helmet et nginx (CSP sans `unsafe-inline`, HSTS, anti-clickjacking, COOP/COEP/CORP, Permissions-Policy), limite de tentatives sur `/api/auth` | Protection contre le XSS, le clickjacking et la force brute ; en-têtes déclarés une seule fois dans nginx pour éviter les doublons contradictoires |
 | Erreurs | Réponses JSON homogènes, sans détails internes | Aucune fuite d'information en cas d'erreur serveur |
 | Interface | React 19, contexte d'authentification, hook de données | Composants simples, logique regroupée et testable |
 
@@ -77,6 +77,27 @@ suivi-candidatures/
 3. **Docker** : construction des images, démarrage complet et test de bout en bout ;
 4. **Déploiement** (branche `main` seulement) : migrations sur la base de production, déclenchement de Render, attente de la nouvelle version (`/api/sante`) et test de fumée.
 
-Dependabot propose les mises à jour des dépendances (versions mineures regroupées, images Docker sur une version LTS de Node).
+Dependabot propose les mises à jour des dépendances (versions mineures regroupées, images Docker sur une version LTS de Node, délai de 7 jours avant d'adopter une nouvelle version). Les actions GitHub sont épinglées par SHA de commit : une étiquette déplacée par un tiers ne peut pas modifier la CI.
 
 Voir [DEPLOIEMENT.md](DEPLOIEMENT.md) pour la configuration de l'hébergement.
+
+## Analyses de sécurité
+
+Le workflow `securite.yml` est séparé de la CI : une nouvelle alerte ne bloque jamais un déploiement par erreur. Il s'exécute à chaque push sur `main`, à chaque pull request et chaque lundi (de nouvelles vulnérabilités sont publiées même sans changement de code).
+
+| Analyse | Outil | Cible | Bloque la fusion si |
+|---|---|---|---|
+| Secrets | gitleaks | Tout l'historique Git | Un secret est trouvé |
+| Code (SAST) | Semgrep | TypeScript, React, Dockerfiles, workflows, nginx | Une règle de niveau ERROR, CRITICAL ou HIGH |
+| Dépendances et image | Trivy | `package-lock.json`, configuration, image de production | Une CVE CRITICAL déjà corrigée en amont |
+| Application en marche (DAST) | OWASP ZAP baseline | Image de production lancée dans la CI | Une alerte de risque élevé (High) |
+
+Les rapports SARIF de gitleaks, Semgrep et Trivy sont envoyés vers l'onglet *Security* ; le rapport HTML de ZAP est conservé comme artefact. Le statut « Sécurité (verdict) » regroupe les quatre analyses et peut être exigé par une règle de protection de la branche `main`.
+
+ZAP baseline est une analyse **passive** : il explore l'application et inspecte les réponses sans envoyer d'attaque. Il vise uniquement l'application lancée sur la machine de la CI, jamais l'application en ligne.
+
+**Exceptions documentées** (chacune justifiée dans son fichier) :
+- `.gitleaks.toml` : les secrets JWT factices des tests et de la CI, déclarés par leur valeur exacte ;
+- `.trivyignore.yaml` : deux CVE de dépendances du CLI Prisma (absent de l'image de production), avec une date d'expiration ;
+- `.zap/regles.tsv` : deux alertes purement informatives ;
+- `frontend/nginx.conf` : relais de l'en-tête `Host` vers l'API, qui ne s'en sert pas (`nosemgrep`).

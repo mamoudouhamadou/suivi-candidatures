@@ -34,6 +34,14 @@ RUN --mount=type=secret,id=ca_supplementaire,required=false \
 
 # ---------- Étape 4 : image finale ----------
 FROM node:26-alpine
+# Durcissement (voir backend/Dockerfile) : correctifs du système, puis retrait de npm,
+# inutile à l'exécution et source de la plupart des vulnérabilités signalées par Trivy.
+RUN --mount=type=secret,id=ca_supplementaire,required=false \
+    if [ -s /run/secrets/ca_supplementaire ]; then \
+      cat /etc/ssl/certs/ca-certificates.crt /run/secrets/ca_supplementaire > /tmp/ca.pem && export SSL_CERT_FILE=/tmp/ca.pem; \
+    fi && \
+    apk upgrade --no-cache && rm -f /tmp/ca.pem && \
+    rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 WORKDIR /app
 ENV NODE_ENV=production \
     PORT=3000 \

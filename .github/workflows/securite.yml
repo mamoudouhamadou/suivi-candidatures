@@ -1,0 +1,210 @@
+# Chaîne de sécurité automatisée (DevSecOps), séparée de la CI pour ne jamais bloquer
+# un déploiement par erreur. Quatre analyses en parallèle :
+#   1. gitleaks : secrets dans tout l'historique Git ;
+#   2. Semgrep  : analyse statique du code, des Dockerfiles et des workflows (SAST) ;
+#   3. Trivy    : vulnérabilités des dépendances, de la configuration et de l'image de production ;
+#   4. ZAP      : analyse passive de l'application lancée dans la CI (DAST, « baseline »).
+# Les rapports SARIF alimentent l'onglet Security du dépôt. Seules les failles graves bloquent :
+# un secret, une règle Semgrep de niveau ERROR, une CVE CRITICAL corrigeable, une alerte ZAP High.
+# Les exceptions justifiées sont dans .gitleaks.toml, .trivyignore.yaml et .zap/regles.tsv.
+
+name: Sécurité
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 9 * * 1" # chaque lundi : de nouvelles CVE sont publiées même sans changement de code
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: securite-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Versions exactes des outils : une nouvelle version ne change pas le résultat sans qu'on le décide.
+env:
+  GITLEAKS: ghcr.io/gitleaks/gitleaks:v8.30.1
+  SEMGREP: semgrep/semgrep:1.190.0
+  TRIVY: aquasec/trivy:0.77.0
+  ZAP: ghcr.io/zaproxy/zaproxy:2.17.0
+
+jobs:
+  # ------------------------------------------------------------------ Secrets
+  secrets:
+    name: Secrets (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write # envoi du rapport SARIF vers l'onglet Security
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # tout l'historique : un secret supprimé reste lisible dans un ancien commit
+
+      - name: Rechercher des secrets (bloquant)
+        run: |
+          docker run --rm -v "$PWD:/repo" "$GITLEAKS" git /repo \
+            --config /repo/.gitleaks.toml --redact \
+            --report-format sarif --report-path /repo/gitleaks.sarif
+
+      - name: Envoyer le rapport vers l'onglet Security
+        if: always() && hashFiles('gitleaks.sarif') != ''
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: gitleaks.sarif
+          category: gitleaks
+
+  # --------------------------------------------------------------------- Code
+  code:
+    name: Code (Semgrep)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Analyser le code
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src -e SEMGREP_SEND_METRICS=off "$SEMGREP" \
+            semgrep scan --metrics=off \
+              --config p/default --config p/owasp-top-ten --config p/typescript \
+              --config p/react --config p/dockerfile --config p/github-actions \
+              --json-output=semgrep.json --sarif-output=semgrep.sarif
+
+      - name: Envoyer le rapport vers l'onglet Security
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep
+
+      # Les règles utilisent deux échelles : ERROR/WARNING/INFO et CRITICAL/HIGH/MEDIUM/LOW
+      - name: Bloquer sur les règles graves (ERROR, CRITICAL, HIGH)
+        run: |
+          jq -r '.results[] | "\(.extra.severity)\t\(.path):\(.start.line)\t\(.check_id)"' semgrep.json
+          ERREURS=$(jq '[.results[] | select(.extra.severity | IN("ERROR", "CRITICAL", "HIGH"))] | length' semgrep.json)
+          echo "Résultats graves : $ERREURS"
+          test "$ERREURS" -eq 0
+
+  # ---------------------------------------------- Dépendances et image (Trivy)
+  dependances:
+    name: Dépendances et image (Trivy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Une commande « trivy » qui lance l'image Docker : le dépôt est monté dans /src, la base
+      # de vulnérabilités reste en cache entre les étapes et le socket Docker donne accès à l'image.
+      - name: Préparer Trivy
+        run: |
+          mkdir -p "$HOME/.cache/trivy" "$RUNNER_TEMP/bin"
+          cat > "$RUNNER_TEMP/bin/trivy" <<EOF
+          #!/bin/sh
+          exec docker run --rm -v "$PWD:/src" -w /src -v "$HOME/.cache/trivy:/root/.cache/trivy" \
+            -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" \
+            "\$@" --skip-version-check --ignorefile .trivyignore.yaml
+          EOF
+          chmod +x "$RUNNER_TEMP/bin/trivy"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Dépendances et configuration (rapport)
+        run: trivy fs --scanners vuln,misconfig --format sarif --output trivy-depot.sarif .
+
+      - name: Construire l'image de production
+        run: docker build -t image-production .
+
+      - name: Image de production (rapport)
+        run: trivy image --scanners vuln,secret --format sarif --output trivy-image.sarif image-production
+
+      - name: Envoyer le rapport du dépôt vers l'onglet Security
+        if: always() && hashFiles('trivy-depot.sarif') != ''
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: trivy-depot.sarif
+          category: trivy-depot
+
+      - name: Envoyer le rapport de l'image vers l'onglet Security
+        if: always() && hashFiles('trivy-image.sarif') != ''
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image
+
+      # Bloquant : seulement les CVE CRITICAL pour lesquelles un correctif existe déjà
+      - name: Bloquer sur les vulnérabilités critiques corrigeables
+        run: |
+          trivy fs --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 1 .
+          trivy image --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 1 image-production
+
+  # ------------------------------------------- Application en marche (ZAP)
+  application:
+    name: Application en marche (ZAP baseline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      JWT_SECRET: secret-de-ci-qui-fait-au-moins-32-caracteres-de-long
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # La cible est l'image de PRODUCTION, lancée localement sur la machine de la CI.
+      # ZAP n'analyse jamais l'application en ligne.
+      - name: Démarrer l'image de production
+        run: |
+          docker build -t image-production .
+          docker run -d --name application -p 3000:3000 -e JWT_SECRET="$JWT_SECRET" image-production
+          for _ in $(seq 1 30); do curl -fsS http://localhost:3000/api/sante > /dev/null 2>&1 && break; sleep 1; done
+          curl -fsS http://localhost:3000/api/sante
+
+      # Analyse passive : ZAP explore le site et inspecte les réponses, sans envoyer d'attaque.
+      # -I : les avertissements ne font pas échouer l'étape ; le blocage se fait ci-dessous.
+      - name: Analyse ZAP baseline
+        run: |
+          mkdir -p zap && chmod 777 zap && cp .zap/regles.tsv zap/
+          docker run --rm --network host -v "$PWD/zap:/zap/wrk:rw" "$ZAP" \
+            zap-baseline.py -t http://localhost:3000 -c regles.tsv \
+              -J zap.json -r zap.html -w zap.md -I
+          cat zap/zap.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Rapport ZAP (artefact)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rapport-zap
+          path: zap/zap.html
+          if-no-files-found: ignore
+
+      - name: Bloquer sur les alertes de risque élevé (High)
+        run: |
+          jq -r '.site[].alerts[] | "\(.riskdesc)\t\(.name)"' zap/zap.json
+          ELEVEES=$(jq '[.site[].alerts[] | select(.riskcode == "3")] | length' zap/zap.json)
+          echo "Alertes de risque élevé : $ELEVEES"
+          test "$ELEVEES" -eq 0
+
+      - name: Arrêter
+        if: always()
+        run: docker rm -f application || true
+
+  # ------------------------------------------------------------------ Verdict
+  # Un seul statut à exiger dans la règle de protection de la branche main.
+  verdict:
+    name: Sécurité (verdict)
+    runs-on: ubuntu-latest
+    needs: [secrets, code, dependances, application]
+    if: always()
+    steps:
+      - name: Toutes les analyses doivent réussir
+        env:
+          RESULTATS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Résultats : $RESULTATS"
+          for r in $RESULTATS; do test "$r" = "success"; done

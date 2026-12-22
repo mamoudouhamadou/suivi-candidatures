@@ -7,12 +7,15 @@
 #     et se font à la main, en lisant les notes de version.
 #  3. Les images Docker restent sur une version LTS de Node (aujourd'hui 26) : pas de saut
 #     automatique vers une version impaire non LTS (25, 27…). Passer à la LTS suivante est une décision humaine.
+#  4. Délai de 7 jours (« cooldown ») avant de proposer une nouvelle version : un paquet
+#     piraté est en général repéré et retiré dans ce délai (attaque de la chaîne d'approvisionnement).
 # Les mises à jour de SÉCURITÉ, elles, sont toujours proposées (elles ne suivent pas ces filtres).
 version: 2
 updates:
   - package-ecosystem: npm
     directory: /backend
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
@@ -22,6 +25,7 @@ updates:
   - package-ecosystem: npm
     directory: /frontend
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
@@ -32,6 +36,7 @@ updates:
     # « / » : l'image de déploiement (Dockerfile à la racine) était oubliée avant
     directories: [/, /backend, /frontend]
     schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
     ignore:
       - dependency-name: "node"
         update-types: ["version-update:semver-major"]
@@ -39,3 +44,4 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }
+    cooldown: { default-days: 7 }

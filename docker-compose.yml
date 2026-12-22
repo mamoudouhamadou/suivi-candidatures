@@ -57,7 +57,7 @@ services:
       context: ./frontend
       secrets: [ca_supplementaire]
     ports:
-      - "${PORT_WEB:-8080}:80"   # port local : 8080 par défaut, modifiable dans .env
+      - "${PORT_WEB:-8080}:8080"   # port local : 8080 par défaut, modifiable dans .env
     depends_on:
       api:
         condition: service_healthy
