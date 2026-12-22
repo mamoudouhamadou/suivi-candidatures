@@ -37,6 +37,18 @@ RUN --mount=type=secret,id=ca_supplementaire,required=false \
 
 # ---------- Étape 3 : image finale ----------
 FROM node:26-alpine AS production
+# Durcissement de l'image d'exécution :
+#  - apk upgrade : applique les correctifs de sécurité d'Alpine (busybox, OpenSSL…) publiés
+#    après la construction de l'image de base node:26-alpine ;
+#  - retrait de npm/npx : le serveur se lance avec « node » seul. npm embarque ses propres
+#    dépendances (tar, undici…), qui étaient la principale source d'alertes de Trivy.
+# Le certificat facultatif (Avast, proxy) sert seulement à télécharger les paquets Alpine.
+RUN --mount=type=secret,id=ca_supplementaire,required=false \
+    if [ -s /run/secrets/ca_supplementaire ]; then \
+      cat /etc/ssl/certs/ca-certificates.crt /run/secrets/ca_supplementaire > /tmp/ca.pem && export SSL_CERT_FILE=/tmp/ca.pem; \
+    fi && \
+    apk upgrade --no-cache && rm -f /tmp/ca.pem && \
+    rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 WORKDIR /app
 ENV NODE_ENV=production PORT=3000
 

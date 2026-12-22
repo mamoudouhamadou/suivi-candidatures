@@ -1,0 +1,21 @@
+# Exceptions de Trivy : vulnérabilités analysées et jugées non exploitables dans ce projet.
+# Chaque exception est limitée au fichier concerné, justifiée et datée : à la date
+# d'expiration, Trivy la signale de nouveau et elle doit être réévaluée.
+
+vulnerabilities:
+  # « effect » et « mysql2 » sont des dépendances du CLI Prisma (outil de développement et de
+  # migration), dont Prisma fixe la version exacte : elles ne peuvent pas être mises à jour
+  # sans une nouvelle version de Prisma. Elles sont absentes de l'image de production.
+  - id: CVE-2026-121707
+    paths: ["backend/package-lock.json"]
+    statement: >-
+      ReDoS dans Schema.TemplateLiteral d'effect : le CLI Prisma ne l'applique qu'au fichier
+      prisma.config.ts du projet, jamais à une donnée fournie par un utilisateur.
+    expired_at: 2027-03-31
+
+  - id: CVE-2026-139877
+    paths: ["backend/package-lock.json"]
+    statement: >-
+      Injection SQL de mysql2 en mode NO_BACKSLASH_ESCAPES : le projet utilise PostgreSQL,
+      le pilote MySQL n'est jamais chargé.
+    expired_at: 2027-03-31
