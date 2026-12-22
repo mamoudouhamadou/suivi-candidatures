@@ -42,6 +42,18 @@ describe("En-têtes de sécurité (helmet)", () => {
     expect(res.headers["x-powered-by"]).toBeUndefined();
   });
 
+  it("complète la CSP et désactive les API du navigateur inutiles", async () => {
+    const res = await request(creer()).get("/api/sante");
+    const csp = res.headers["content-security-policy"];
+    for (const directive of ["object-src 'none'", "base-uri 'self'", "form-action 'self'", "font-src 'self';"]) {
+      expect(csp).toContain(directive);
+    }
+    expect(csp).not.toContain("unsafe-inline");
+    expect(res.headers["cross-origin-resource-policy"]).toBe("same-origin");
+    expect(res.headers["cross-origin-embedder-policy"]).toBe("require-corp");
+    expect(res.headers["permissions-policy"]).toContain("camera=()");
+  });
+
   it("affiche la version déployée dans /api/sante", async () => {
     const res = await request(creer({ version: "abc1234" })).get("/api/sante");
     expect(res.body).toEqual({ statut: "ok", version: "abc1234" });

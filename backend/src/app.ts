@@ -45,13 +45,20 @@ export function creerApp({
       contentSecurityPolicy: {
         directives: {
           defaultSrc: ["'self'"],
-          styleSrc: ["'self'", "'unsafe-inline'"],
+          styleSrc: ["'self'"], // pas de 'unsafe-inline' : Vite produit un fichier CSS séparé
+          fontSrc: ["'self'"], // la valeur par défaut de helmet autorise toute police en https:
           imgSrc: ["'self'", "data:"],
           frameAncestors: ["'none'"],
         },
       },
+      crossOriginEmbedderPolicy: true, // toutes les ressources viennent du même site
     }),
   );
+  // helmet n'envoie pas Permissions-Policy : on désactive les API du navigateur inutiles à l'application.
+  app.use((_req, res, next) => {
+    res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
+    next();
+  });
   app.use(express.json({ limit: "100kb" })); // transforme le corps JSON en objet ; refuse les corps énormes
 
   app.get("/api/sante", (_req, res) => {
